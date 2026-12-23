@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-electron/
+release/
+build/icon-1024.png
+build/screen.png
+*.local
+*.log
+.DS_Store
+Thumbs.db
+.vite/

@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+@theme {
+  --color-base: #111522;
+  --color-elev: #1E263B;
+  --color-line: #303D59;
+  --color-muted: #536684;
+  --color-subtle: #98A9C4;
+  --color-primary: #DCE3EF;
+  --color-glow-from: #536684;
+  --color-glow-to: #DCE3EF;
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --aurora-speed: 1;
+  --aurora-opacity: 0.55;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  background: #111522;
+  color: #DCE3EF;
+  font-family: var(--font-sans);
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+body.app-pill-mode {
+  background: transparent;
+  border-radius: 18px;
+}
+
+* { scrollbar-width: thin; scrollbar-color: #303D59 transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: #303D59; border-radius: 4px; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+.jarvis-gradient {
+  background: linear-gradient(135deg, #111522 0%, #1E263B 30%, #303D59 60%, #536684 85%, #98A9C4 100%);
+}
+
+.glow-text {
+  background: linear-gradient(90deg, #536684, #DCE3EF);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ===== ambient header aurora ===== */
+.aurora-strip {
+  position: relative;
+  height: 3px;
+  width: 100%;
+  overflow: hidden;
+  background: #303D59;
+}
+.aurora-strip::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #303D59 0%, #536684 30%, #DCE3EF 50%, #536684 70%, #303D59 100%);
+  background-size: 220% 100%;
+  animation: aurora-sweep calc(9s / var(--aurora-speed)) linear infinite;
+  opacity: var(--aurora-opacity);
+  will-change: background-position;
+}
+@keyframes aurora-sweep {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+/* ===== utility classes ===== */
+.hud-card {
+  background: #1E263B;
+  border: 1px solid #303D59;
+  border-radius: 12px;
+}
+
+input, textarea, select, button { font-family: inherit; }
+input:focus, textarea:focus { outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-strip::before { animation: none; }
+}

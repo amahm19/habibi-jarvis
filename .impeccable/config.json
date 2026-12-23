@@ -1,0 +1,19 @@
+{
+  "detector": {
+    "ignoreRules": [
+      "gradient-text"
+    ],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "src/index.css"
+        ],
+        "createdAt": "2026-12-22T15:43:50.272Z",
+        "reason": "glow-text is part of the user-mandated brand system: the Jarvis spec explicitly requires glowing highlights with #536684 to #DCE3EF. Used only on small status labels and the wordmark, never headings or metrics."
+      }
+    ]
+  }
+}

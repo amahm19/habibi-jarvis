@@ -9,3 +9,5 @@ build/screen.png
 .DS_Store
 Thumbs.db
 .vite/
+build/asset*.json
+build/rel.json

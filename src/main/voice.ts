@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { BrowserWindow } from 'electron';
 import { getConfig } from './config';
 import { runEdgeTts, runKokoroTts, runWhisperStt } from './windows';
@@ -13,18 +14,48 @@ export const dataUrlToTmpFile = (dataUrl: string, ext = '.wav') => {
   return file;
 };
 
+let currentPlayer: ChildProcess | null = null;
+let currentTimer: NodeJS.Timeout | null = null;
+
+const targetWindow = () =>
+  BrowserWindow.getAllWindows().find((w) => w.isVisible() && !w.isDestroyed()) ?? BrowserWindow.getAllWindows()[0];
+
+const broadcastLevel = (level: number) => {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send('voice:ttsLevel', level);
+  }
+};
+
+export const stopSpeaking = () => {
+  if (currentTimer) { clearInterval(currentTimer); currentTimer = null; }
+  if (currentPlayer && currentPlayer.exitCode === null) {
+    try { currentPlayer.kill(); } catch { /* ignore */ }
+  }
+  currentPlayer = null;
+  broadcastLevel(0);
+  const win = targetWindow();
+  if (win) win.webContents.send('agent:event', { type: 'tts-end', data: null });
+};
+
 export const speak = async (text: string): Promise<{ audioPath: string; captions: Array<{ word: string; start: number; end: number }> }> => {
   const cfg = getConfig().voice;
+  stopSpeaking();
   const out = path.join(os.tmpdir(), `jarvis_tts_${Date.now()}.mp3`);
-  if (cfg.ttsProvider === 'edge') {
-    await runEdgeTts(text, out, cfg.ttsVoice, cfg.rate);
-  } else {
-    await runKokoroTts(text, out, cfg.ttsVoice);
+  try {
+    if (cfg.ttsProvider === 'edge') {
+      await runEdgeTts(text, out, cfg.ttsVoice, cfg.rate);
+    } else {
+      await runKokoroTts(text, out, cfg.ttsVoice);
+    }
+  } catch (e) {
+    console.warn('[tts] synthesis failed', e);
   }
   let captions: Array<{ word: string; start: number; end: number }> = [];
+  let captionFile: string | null = null;
   try {
     // edge-tts --write-subtitles emits SRT (despite the .json name); kokoro may emit JSON
     const raw = fs.readFileSync(`${out}.json`, 'utf8');
+    captionFile = `${out}.json`;
     if (raw.trim().startsWith('[')) {
       const j = JSON.parse(raw) as Array<{ tStartMs: number; tEndMs: number; text: string }>;
       captions = j.map((s) => ({ word: s.text, start: s.tStartMs / 1000, end: s.tEndMs / 1000 }));
@@ -42,26 +73,50 @@ export const speak = async (text: string): Promise<{ audioPath: string; captions
     }
   } catch { /* captions optional */ }
 
-  // play audio and stream levels to the renderer
-  const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('index')) ?? BrowserWindow.getAllWindows()[0];
-  const { spawn } = await import('node:child_process');
-  const player = spawn('powershell.exe', ['-NoProfile', '-Command', `(New-Object Media.SoundPlayer '${out.replace(/'/g, "''")}').PlaySync()`], { windowsHide: true });
-  if (win) {
-    // simulate level stream while playing (edge-tts captions give timing)
-    const duration = Math.min(30, Math.max(1, text.length / 14));
+  const hasAudio = fs.existsSync(out) && fs.statSync(out).size > 500;
+  const win = targetWindow();
+  const levelStream = (player: ChildProcess | null, durationSec: number) => new Promise<void>((resolve) => {
     const start = Date.now();
-    const iv = setInterval(() => {
+    currentTimer = setInterval(() => {
       const t = (Date.now() - start) / 1000;
-      if (t > duration || player.exitCode !== null) {
-        clearInterval(iv);
-        win.webContents.send('voice:ttsLevel', 0);
+      if (t > durationSec || (player && player.exitCode !== null)) {
+        if (currentTimer) clearInterval(currentTimer);
+        currentTimer = null;
+        broadcastLevel(0);
+        resolve();
         return;
       }
       const env = 0.3 + 0.7 * Math.abs(Math.sin(t * 9) * Math.sin(t * 3.7));
-      win.webContents.send('voice:ttsLevel', env);
+      broadcastLevel(env);
     }, 50);
-    player.on('exit', () => clearInterval(iv));
+  });
+
+  // Estimated duration: the audio file is mp3; fall back to text length when playback is silent.
+  const durationSec = Math.min(90, Math.max(1.2, text.length / 14));
+
+  if (win) win.webContents.send('agent:event', { type: 'tts-start', data: { captions } });
+
+  if (!hasAudio) {
+    // No synthesized audio (e.g. offline without kokoro): still animate speaking for caption timing.
+    await levelStream(null, durationSec);
+  } else {
+    // Play the mp3 via Windows Media Player COM / SoundPlayer equivalent through PowerShell WPF MediaPlayer
+    // (SoundPlayer only supports WAV).
+    const script = `Add-Type -AssemblyName PresentationCore
+$p = New-Object System.Windows.Media.MediaPlayer
+$p.Open([Uri]'${out.replace(/'/g, "''")}')
+$p.Play()
+Start-Sleep -Milliseconds 250
+while ($p.Position.TotalSeconds -lt $p.NaturalDuration.TimeSpan.TotalSeconds -and $p.NaturalDuration.HasTimeSpan) { Start-Sleep -Milliseconds 100 }
+$p.Stop()`;
+    const player = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true });
+    currentPlayer = player;
+    await levelStream(player, durationSec);
+    try { if (player.exitCode === null) player.kill(); } catch { /* ignore */ }
+    currentPlayer = null;
   }
+  if (win) win.webContents.send('agent:event', { type: 'tts-end', data: null });
+  try { if (captionFile) fs.rmSync(captionFile, { force: true }); } catch { /* ignore */ }
   return { audioPath: out, captions };
 };
 

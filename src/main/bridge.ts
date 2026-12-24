@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('jarvis', {
   minimizeToTray: () => ipcRenderer.invoke('window:minimizeToTray'),
   quitApp: () => ipcRenderer.invoke('app:quit'),
   onHotkey: on('hotkey'),
+  onModeChanged: on('mode:changed'),
 
   // telemetry
   getTelemetry: () => ipcRenderer.invoke('telemetry:get'),
@@ -66,10 +67,27 @@ contextBridge.exposeInMainWorld('jarvis', {
   // remotion
   runRemotion: (opts: Record<string, unknown>) => ipcRenderer.invoke('remotion:run', opts),
 
-  // K3 Labs
+  // K3 Labs / Kuro Code
   k3Open: () => ipcRenderer.invoke('k3:open'),
   k3RunTask: (prompt: string) => ipcRenderer.invoke('k3:runTask', { prompt }),
   k3Status: () => ipcRenderer.invoke('k3:status'),
+
+  // providers
+  providerHealth: () => ipcRenderer.invoke('provider:health'),
+  providerListModels: () => ipcRenderer.invoke('provider:listModels'),
+  providerStartOllama: () => ipcRenderer.invoke('provider:startOllama'),
+  providerGetAll: () => ipcRenderer.invoke('provider:getAll'),
+  providerSet: (cfg: unknown) => ipcRenderer.invoke('provider:set', cfg),
+  providerSetMode: (mode: string) => ipcRenderer.invoke('provider:setMode', { mode }),
+  providerTest: (prompt?: string) => ipcRenderer.invoke('provider:test', { prompt }),
+  onProviderHealth: on('provider:health'),
+
+  // updater
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateInstall: () => ipcRenderer.invoke('update:install'),
+  updateState: () => ipcRenderer.invoke('update:state'),
+  updateOpenPage: () => ipcRenderer.invoke('update:page'),
+  onUpdateState: on('update:state'),
 
   // misc
   getVersions: () => ipcRenderer.invoke('app:versions'),

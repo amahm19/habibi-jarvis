@@ -50,20 +50,57 @@ export interface SessionInfo {
   messages: ChatMessage[];
 }
 
+export type ProviderKind = 'ollama' | 'k3' | 'custom';
+
 export interface VoiceConfig {
-  sttEndpoint: string;
   sttModel: string;
   ttsProvider: 'edge' | 'kokoro';
   ttsVoice: string;
   rate: number;
   autoSpeak: boolean;
+  micDeviceId: string;
 }
 
 export interface AgentConfig {
+  provider: ProviderKind;
   baseUrl: string;
   apiKey: string;
   model: string;
   temperature: number;
+}
+
+export interface OrbThemeConfig {
+  colorFrom: string;
+  colorTo: string;
+}
+
+export interface JarvisConfig {
+  agent: AgentConfig;
+  voice: VoiceConfig;
+  orb: string;
+  orbTheme: OrbThemeConfig;
+  interactionMode: 'voice' | 'chat';
+}
+
+export interface ProviderHealth {
+  provider: ProviderKind;
+  ok: boolean;
+  message: string;
+  models: string[];
+  action?: 'start-ollama' | 'switch-k3' | 'open-settings' | 'fix-k3-key' | null;
+  checkedAt: number;
+}
+
+export interface UpdateInfo {
+  status: 'idle' | 'checking' | 'available' | 'up-to-date' | 'downloading' | 'ready' | 'error' | 'installing';
+  current: string;
+  latest: string;
+  notes: string;
+  assetName: string;
+  assetUrl: string;
+  htmlUrl: string;
+  progress: number;
+  message: string;
 }
 
 export type AppMode = 'full' | 'pill';
@@ -81,6 +118,7 @@ export interface JarvisBridge {
   setPillPosition(x: number, y: number): Promise<void>;
   minimizeToTray(): Promise<void>;
   quitApp(): Promise<void>;
+  onModeChanged(cb: (mode: AppMode) => void): () => void;
 
   // global hotkeys
   onHotkey(cb: (hotkey: string) => void): () => void;
@@ -134,15 +172,44 @@ export interface JarvisBridge {
   // remotion
   runRemotion(opts: { prompt: string; format: 'youtube' | 'shorts'; outName: string }): Promise<{ mp4Path: string }>;
 
-  // K3 Labs (default coding agent)
+  // K3 Labs / Kuro Code (default coding agent)
   k3Open(): Promise<{ ok: boolean; detail: string }>;
   k3RunTask(prompt: string): Promise<{ ok: boolean; detail: string }>;
-  k3Status(): Promise<{ installed: boolean; path: string }>;
+  k3Status(): Promise<{ installed: boolean; path: string; process?: string }>;
+
+  // providers
+  providerHealth(): Promise<ProviderHealth>;
+  providerListModels(): Promise<string[]>;
+  providerStartOllama(): Promise<ProviderHealth>;
+  providerGetAll(): Promise<JarvisConfig>;
+  providerSet(cfg: Partial<JarvisConfig>): Promise<JarvisConfig>;
+  providerSetMode(mode: 'voice' | 'chat'): Promise<'voice' | 'chat'>;
+  providerTest(prompt?: string): Promise<{ ok: boolean; detail: string }>;
+  onProviderHealth(cb: (h: ProviderHealth) => void): () => void;
+
+  // updater
+  updateCheck(): Promise<UpdateInfo>;
+  updateInstall(): Promise<UpdateInfo>;
+  updateState(): Promise<UpdateInfo>;
+  updateOpenPage(): Promise<void>;
+  onUpdateState(cb: (s: UpdateInfo) => void): () => void;
 
   // misc
   getVersions(): Promise<{ app: string; electron: string; node: string; chrome: string }>;
   openPath(path: string): Promise<void>;
 }
+
+const IDLE_UPDATE: UpdateInfo = { status: 'idle', current: '0.0.0', latest: '', notes: '', assetName: '', assetUrl: '', htmlUrl: '', progress: 0, message: '' };
+
+const defaultCfg: JarvisConfig = {
+  agent: { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '', model: '', temperature: 0.4 },
+  voice: { sttModel: 'large-v3-turbo', ttsProvider: 'edge', ttsVoice: 'en-US-GuyNeural', rate: 1, autoSpeak: true, micDeviceId: '' },
+  orb: 'nebula',
+  orbTheme: { colorFrom: '#536684', colorTo: '#DCE3EF' },
+  interactionMode: 'chat',
+};
+
+const stubCfgOk: ProviderHealth = { provider: 'ollama', ok: false, message: 'Browser dev mode: no native bridge', models: [], action: 'open-settings', checkedAt: 0 };
 
 const stub: JarvisBridge = {
   getMode: () => Promise.resolve('full'),
@@ -151,6 +218,7 @@ const stub: JarvisBridge = {
   setPillPosition: () => Promise.resolve(),
   minimizeToTray: () => Promise.resolve(),
   quitApp: () => Promise.resolve(),
+  onModeChanged: () => () => {},
   onHotkey: () => () => {},
   getTelemetry: () => Promise.resolve({ cpu: 0, ram: 0, ramTotal: 0, ramUsed: 0, uptime: 0, cpuModel: 'browser dev', hostname: 'localhost' }),
   getFocusedWindow: () => Promise.resolve({ title: 'Jarvis (browser dev)', app: 'chrome' }),
@@ -175,12 +243,12 @@ const stub: JarvisBridge = {
   runShell: () => Promise.resolve({ stdout: '', stderr: 'browser dev mode: shell disabled', code: 1 }),
   listDir: () => Promise.resolve([]),
   deleteFile: () => Promise.resolve(),
-  getAgentConfig: () => Promise.resolve({ baseUrl: 'http://localhost:1234/v1', apiKey: '', model: 'local-model', temperature: 0.4 }),
+  getAgentConfig: () => Promise.resolve(defaultCfg.agent),
   setAgentConfig: () => Promise.resolve(),
   runAgent: () => Promise.resolve(),
   cancelAgent: () => Promise.resolve(),
   onAgentEvent: () => () => {},
-  getVoiceConfig: () => Promise.resolve({ sttEndpoint: 'http://localhost:9000/v1', sttModel: 'large-v3-turbo', ttsProvider: 'edge', ttsVoice: 'en-US-GuyNeural', rate: 1, autoSpeak: true }),
+  getVoiceConfig: () => Promise.resolve(defaultCfg.voice),
   setVoiceConfig: () => Promise.resolve(),
   sttTranscribe: () => Promise.resolve({ text: '' }),
   ttsSpeak: () => Promise.resolve({ audioPath: '', captions: [] }),
@@ -189,7 +257,20 @@ const stub: JarvisBridge = {
   runRemotion: () => Promise.resolve({ mp4Path: '' }),
   k3Open: () => Promise.resolve({ ok: false, detail: 'browser dev mode' }),
   k3RunTask: () => Promise.resolve({ ok: false, detail: 'browser dev mode' }),
-  k3Status: () => Promise.resolve({ installed: false, path: '' }),
+  k3Status: () => Promise.resolve({ installed: false, path: '', process: 'Kuro Code' }),
+  providerHealth: () => Promise.resolve(stubCfgOk),
+  providerListModels: () => Promise.resolve([]),
+  providerStartOllama: () => Promise.resolve(stubCfgOk),
+  providerGetAll: () => Promise.resolve(defaultCfg),
+  providerSet: (cfg) => Promise.resolve({ ...defaultCfg, ...cfg }),
+  providerSetMode: (mode) => Promise.resolve(mode),
+  providerTest: () => Promise.resolve({ ok: false, detail: 'browser dev mode' }),
+  onProviderHealth: () => () => {},
+  updateCheck: () => Promise.resolve(IDLE_UPDATE),
+  updateInstall: () => Promise.resolve(IDLE_UPDATE),
+  updateState: () => Promise.resolve(IDLE_UPDATE),
+  updateOpenPage: () => Promise.resolve(),
+  onUpdateState: () => () => {},
   getVersions: () => Promise.resolve({ app: '0.1.0', electron: 'browser', node: '-', chrome: '-' }),
   openPath: () => Promise.resolve(),
 };

@@ -6,7 +6,8 @@ import { requestApproval, setAutomationActive } from './approvals';
 import { mouseMove, mouseClick, mouseDrag, scroll, typeText, pressKey, launchApp, listUiElements, captureScreenScript, screenshotToDataUrl } from './windows';
 import { runRemotion } from './remotion';
 import { speak } from './voice';
-import { runK3Task, openK3Labs, isK3Installed } from './k3labs';
+import { runK3Task, openK3Labs, isK3Installed, resolveK3 } from './k3labs';
+import { chatComplete, type ChatMessage, type ChatTool } from './llm';
 
 export interface ToolDef {
   name: string;
@@ -157,9 +158,9 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
-const toolSchemas = TOOLS.map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.parameters } }));
+const toolSchemas: ChatTool[] = TOOLS.map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.parameters } }));
 
-export interface AgentEvent { type: string; data: unknown }
+export interface AgentEvent { type: string; data: unknown; detail?: unknown }
 
 let abortController: AbortController | null = null;
 
@@ -171,11 +172,12 @@ export const runAgent = async (prompt: string, imageDataUrl: string | undefined,
   abortController = new AbortController();
   const signal = abortController.signal;
 
-  const userContent: unknown[] = [{ type: 'text', text: prompt }];
+  const userContent: Array<Record<string, unknown>> = [{ type: 'text', text: prompt }];
   if (imageDataUrl) userContent.push({ type: 'image_url', image_url: { url: imageDataUrl } });
 
-  const messages: unknown[] = [
-    { role: 'system', content: `You are Jarvis, a Windows desktop assistant with full screen vision and OS control. Be concise. When a task needs the screen, capture it first, then act with list_ui_elements and mouse/keyboard tools. Confirm destructive actions. Prefer the fewest steps.${isK3Installed() ? ' K3 Labs is installed and is the user\'s default coding agent: for ANY coding, building, debugging, refactoring or code-explanation request, call the run_coding_task tool with the full task instead of doing it yourself. To just show the app, call open_k3_labs.' : ''}` },
+  const k3Name = resolveK3().process;
+  const messages: ChatMessage[] = [
+    { role: 'system', content: `You are Jarvis, a Windows desktop assistant with full screen vision and OS control. Be concise. When a task needs the screen, capture it first, then act with list_ui_elements and mouse/keyboard tools. Confirm destructive actions. Prefer the fewest steps.${isK3Installed() ? ` ${k3Name} (formerly K3 Labs) is installed and is the user's default coding agent: for ANY coding, building, debugging, refactoring or code-explanation request, call the run_coding_task tool with the full task instead of doing it yourself. To just show the app, call open_k3_labs.` : ''}` },
     { role: 'user', content: userContent },
   ];
 
@@ -190,16 +192,13 @@ export const runAgent = async (prompt: string, imageDataUrl: string | undefined,
     for (let iter = 0; iter < 12; iter++) {
       if (signal.aborted) throw new Error('Cancelled');
       emit({ type: 'state', data: 'thinking' });
-      const res = await fetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}) },
-        body: JSON.stringify({ model: cfg.model, temperature: cfg.temperature, messages, tools: toolSchemas, tool_choice: 'auto' }),
-        signal,
-      });
-      if (!res.ok) throw new Error(`Model endpoint ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      const json = await res.json() as { choices: Array<{ message: { role: string; content: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> } }> };
-      const msg = json.choices[0]?.message;
-      if (!msg) throw new Error('Empty model response');
+      const result = await chatComplete(messages, toolSchemas, signal);
+      if (result.error) {
+        emit({ type: 'error', data: result.error, detail: { provider: cfg.provider } });
+        emit({ type: 'done', data: toolSteps });
+        return;
+      }
+      const msg = { role: 'assistant' as const, content: result.content, tool_calls: result.tool_calls };
       messages.push(msg);
 
       if (msg.content) emit({ type: 'content', data: msg.content });
@@ -209,6 +208,7 @@ export const runAgent = async (prompt: string, imageDataUrl: string | undefined,
         if (msg.content && getConfig().voice.autoSpeak) {
           emit({ type: 'state', data: 'speaking' });
           await speak(msg.content).catch(() => {});
+          emit({ type: 'state', data: 'idle' });
         }
         emit({ type: 'done', data: toolSteps });
         return;
@@ -222,18 +222,18 @@ export const runAgent = async (prompt: string, imageDataUrl: string | undefined,
         }
         let args: Record<string, unknown> = {};
         try { args = JSON.parse(call.function.arguments || '{}'); } catch { /* keep {} */ }
-        const s0 = step(call.id, def.name);
+        const s0 = step(call.id || `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, def.name);
         pushStep({ ...s0, status: 'running', detail: JSON.stringify(args).slice(0, 200) });
         emit({ type: 'state', data: 'thinking' });
-        let result: string;
+        let toolResult: string;
         try {
-          result = await def.run(args, pushStep);
-          pushStep({ ...s0, status: 'ok', logs: result.split('\n').slice(0, 200) });
+          toolResult = await def.run(args, pushStep);
+          pushStep({ ...s0, status: 'ok', logs: toolResult.split('\n').slice(0, 200) });
         } catch (e) {
-          result = `Tool error: ${String(e)}`;
-          pushStep({ ...s0, status: 'error', logs: [result] });
+          toolResult = `Tool error: ${String(e)}`;
+          pushStep({ ...s0, status: 'error', logs: [toolResult] });
         }
-        messages.push({ role: 'tool', tool_call_id: call.id, content: result.slice(0, 6000) });
+        messages.push({ role: 'tool', tool_call_id: call.id, content: toolResult.slice(0, 6000) });
       }
     }
     emit({ type: 'done', data: toolSteps });

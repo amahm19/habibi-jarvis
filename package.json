@@ -1,7 +1,7 @@
 {
   "name": "jarvis",
   "productName": "Jarvis",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Jarvis - a Windows desktop AI assistant with screen vision, OS control, local voice and K3 Labs as the default coding agent.",
   "private": true,
   "main": "dist-electron/main.js",
